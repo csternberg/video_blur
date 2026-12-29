@@ -32,7 +32,7 @@ spec, not an afterthought.
   video at all, so it doesn't need `opencv-python` — don't add a probe
   call to the dry-run path without checking that constraint still holds.
 - **File discovery**: `-F` (glob) / `-R` (recursive walk) / `-C`
-  (cwd only), `.mp4` extension only, case-insensitive.
+  (cwd only), common video extensions (`VIDEO_EXTS`), case-insensitive.
 - **Effects**: `effect_params()` computes a scale-independent "intensity"
   (sigma / radius / block size / fill color) from the *original* box
   size; `effect_filter_string()` turns that into a concrete ffmpeg
@@ -160,9 +160,51 @@ and `load_param_file()`'s line-validation error messages.
 - Output filenames never overwrite: `unique_output_path()` appends
   `_00`, `_01`, ... until a name is free.
 
-## Open items / possible future work (not started)
+## Companion tool: framerect.py (same repo since 1.1.0)
 
-- `-R`/`-C` only match `.mp4`; other containers (`.mov`, `.mkv`) aren't
-  picked up even though ffmpeg itself could handle them.
+`framerect.py` (single file, same folder) lets the user mark rectangles on video frames with the
+mouse and writes them as a `-I` parameter file; with `b` (single video) it runs
+`blur_video.py -I <list>` itself. Both scripts stay standalone single files; the **shared format**
+is the contract between them and must be changed in both places (plus README and man page):
+
+    [FILE;]X;DX;Y;DY;M;D;S;E[;T]
+
+- `FILE` optional, detected by the first field not being a whole number; relative to cwd. Lines with
+  FILE apply only to that file; without it to every matched file (legacy). With FILE on every line,
+  `-F/-R/-C` may be omitted (files come from the list: `files_named_in()`, `passes_for_file()`).
+- `T` = frame time written by framerect; parsed and ignored by blur_video.
+- List-file extras (blur_video only; framerect neither reads nor writes them): `#` comment, `-` ignored line,
+  `--` ... `--` ignored block (unclosed = warning, rest ignored), `#Switches -M G70 -D 6 -S 5 -E 10`
+  = defaults for blank M/D/S/E of following lines until the next `#Switches` (replaces fully; non-blank
+  line fields win). See `load_param_file()` / `parse_switches_line()`; keep man page, README, docstring in sync.
+- framerect writes `FILE;x;dx;y;dy;M;D;;;t` (`format_line()`); M/D come from `-m/-d`, S/E blank.
+- Video extensions are shared by decision: `.mp4 .mov .mkv .avi .m4v .wmv .webm`
+  (`VIDEO_EXTS` in both). blur_video always encodes H.264, so `.wmv`/`.webm` sources get an `.mp4`
+  output (`OUTPUT_EXT_MAP`).
+
+framerect design notes: custom OpenCV window (`Viewer`), no `selectROI`; case-insensitive switches via
+`normalize_argv()`; coordinates always in original-frame pixels; records buffered per video, written on
+`n`/`b`; `s` discards; Esc/c stops and discards the current video's unsaved ones; zoom `z`/`x`/`0`/wheel
+keeps the point under the mouse fixed, pan with right/middle-drag or `ijkl`; time with Left/Right (1 s) and
+`,`/`.` (1 frame). Tested headlessly only (monkeypatched `cv2.imshow/waitKeyEx/setMouseCallback` on
+generated MJPG .avi files); the real window should be checked by hand after drawing/zoom changes.
+
+## Status (2026-12-29)
+
+- Done and tested (dry runs, one real ffmpeg run, headless simulated framerect sessions): blur_video 1.1.0
+  list format `[FILE;]X;DX;Y;DY;M;D;S;E[;T]`, files named in the list, common video extensions,
+  `#` / `-` / `--` ... `--` / `#Switches` list-file rules; framerect 1.1.0 (multi-video `-c/-r`, `-o/-w`,
+  `-m/-d`, zoom/pan, time stepping, banner, `b` hand-off to blur_video).
+- The user tested the real framerect window and the blur hand-off by hand (2026-12-29) and reported
+  that it works; committed and pushed to `csternberg/video_blur` `main`.
+- Decisions to keep: with `-I`, command-line `-M/-D/-S/-E/-X/-Y/-DX/-DY` stay ignored (a bare `#Switches`
+  resets to built-ins G50 / no fade / 0 / end of video, not to the command line); `#Switches` is
+  blur_video-only, framerect keeps writing per-line M/D from `-m/-d`; `T` is parsed but ignored.
+- The old `Spotfind` folder (`C:\Users\stage\Documents\repos\Spotfind`) is the superseded v1.0.0 copy plus the
+  user's notes file `framerect.txt`; deletable.
+
+## Open items / possible future work
+
 - Processing is strictly sequential — no parallelism across files.
 - No automated tests (see above).
+- framerect: `--frame N` as alternative to `--time`; optional S/E columns; ffmpeg `crop=` output.

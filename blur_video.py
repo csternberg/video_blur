@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 blur_video.py — Obscure a rectangular region (or the whole frame) of one or
-more MP4 videos, optionally restricted to a time window, using ffmpeg.
+more videos (.mp4 .mov .mkv .avi .m4v .wmv .webm), optionally restricted to a time window, using ffmpeg.
 
 Prerequisites are checked and auto-installed via pip when possible:
   - opencv-python   (to read video width/height/fps/duration; not needed in
@@ -23,14 +23,19 @@ Test settings on a 5-second clip before committing to a full run:
 Apply several blur regions to every matched file, using a parameter file:
     python blur_video.py -C -I passes.txt
 
+Blur the rectangles marked with framerect.py (the list names the files, so
+no -F/-R/-C is needed):
+    python framerect.py -r -o rects.txt
+    python blur_video.py -I rects.txt
+
 Soft-edged (feathered) blur, 12px fade band around the box:
     python blur_video.py -F movie.mp4 -X 100 -Y 50 -DX 300 -DY 200 -M G 80 -D 12
 
 SWITCHES
 --------
   -F mm         Input filename or wildcard pattern (e.g. "movie*.mp4")
-  -R            Recursively process all .mp4 files in cwd and subfolders
-  -C            Process all .mp4 files in the current folder
+  -R            Recursively process all video files in cwd and subfolders
+  -C            Process all video files in the current folder
   -O ff         Output folder (default: same folder as each source file)
   -X xx / -Y yy Upper-left corner of the blur region
   -DX xx1/-DY yy1  Width/height of the blur region (clamped to frame edges)
@@ -50,8 +55,11 @@ SWITCHES
                                       (always fully opaque, not a "strength")
                 Default if omitted: G 50. Example: -M P 60
   -I ii         Read blur parameters from text file ii instead of the command
-                line. Each line is one blur pass: X;DX;Y;DY;M;D;S;E — all
-                passes are applied, in order, to every matched file. When -I
+                line. Each line is one blur pass:
+                [FILE;]X;DX;Y;DY;M;D;S;E[;T] — see PARAMETER FILE FORMAT.
+                Lines without FILE are applied, in order, to every matched
+                file; lines with FILE only to that file. If the list names
+                its files, -F/-R/-C may be omitted. When -I
                 is used, -X/-DX/-Y/-DY/-M/-D/-S/-E on the command line are
                 all ignored; each line supplies its own mode/strength (M,
                 same "G70"/"P60"/"S0" form as below) and fade (D).
@@ -65,12 +73,29 @@ SWITCHES
   -H            Show help and exit (all other switches are ignored)
   -V            Show version and exit (all other switches are ignored)
 
-Exactly one of -F / -R / -C is required. Either -A, or -X and -Y (with
+Exactly one of -F / -R / -C is required, unless -I is given with a list whose
+lines all name a FILE. Either -A, or -X and -Y (with
 optional -DX/-DY), or -I, must be given.
 
 PARAMETER FILE FORMAT (-I)
 ---------------------------
-Each non-blank, non-'#' line is one blur pass: X;DX;Y;DY;M;D;S;E
+Each non-blank, non-'#' line is one blur pass: [FILE;]X;DX;Y;DY;M;D;S;E[;T]
+  FILE    optional video path (relative to the current folder, or absolute).
+          The pass then applies only to that file; without it, to every file.
+          Recognised by its first field not being a whole number, so a file
+          name that is all digits must be written as e.g. "./123".
+          File names must not contain ';'. With FILE on every line, -F/-R/-C
+          can be omitted: the files come from the list. This is the format
+          written by framerect.py.
+  T       optional time (seconds) of the frame the box was marked on;
+          accepted and ignored.
+Other lines: blank lines and lines starting with '#' are comments; a line
+starting with '-' is ignored; a line starting with '--' starts an ignored
+block that ends at the next line starting with '--'; a line starting with
+'#Switches' (case-insensitive), e.g. "#Switches -M G70 -D 6 -S 5 -E 10",
+gives default M/D/S/E for the following lines whose own field is blank
+(until the next #Switches line, which replaces it; a non-blank field on a
+line always wins).
   X, Y    upper-left corner (required, whole numbers)
   DX, DY  width/height of the box (blank = extend to the frame edge)
   M       mode letter immediately followed by strength 0-100, no separator,
@@ -93,13 +118,17 @@ import glob
 import importlib
 import logging
 import os
+import shlex
 import subprocess
 import sys
 from collections import deque
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
-VIDEO_EXT = ".mp4"
+VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".m4v", ".wmv", ".webm")
+# Output is always H.264 video (libx264); containers that cannot hold it get
+# an .mp4 output file instead.
+OUTPUT_EXT_MAP = {".wmv": ".mp4", ".webm": ".mp4"}
 VALID_MODES = "GPBMS"
 
 # Populated in main() before any per-file work happens.
@@ -198,37 +227,103 @@ def parse_mode_field(field_str, lineno):
     return mode_char, value
 
 
+def parse_switches_line(rest, lineno):
+    """Parse the arguments of a '#Switches' line: -M mode+strength, -D fade,
+    -S start, -E end (switch names case-insensitive; -M accepts 'G70' or
+    'G 70'). Returns a dict with any of the keys m, d, s, e."""
+    try:
+        toks = shlex.split(rest)
+    except ValueError as exc:
+        raise ValueError(f"line {lineno}: cannot parse #Switches arguments: {exc}")
+    out = {}
+    i = 0
+    while i < len(toks):
+        sw = toks[i].lower()
+        if sw not in ("-m", "-d", "-s", "-e"):
+            raise ValueError(f"line {lineno}: unknown switch '{toks[i]}' in #Switches "
+                             f"(allowed: -M, -D, -S, -E)")
+        i += 1
+        if i >= len(toks):
+            raise ValueError(f"line {lineno}: #Switches {toks[i - 1]} needs a value")
+        val = toks[i]
+        i += 1
+        if sw == "-m":
+            if len(val) == 1 and i < len(toks) and not toks[i].startswith("-"):
+                val += toks[i]
+                i += 1
+            out["m"] = parse_mode_field(val, lineno)
+        elif sw == "-d":
+            try:
+                out["d"] = int(val)
+            except ValueError:
+                raise ValueError(f"line {lineno}: #Switches -D must be a whole number: '{val}'")
+            if out["d"] < 0:
+                raise ValueError(f"line {lineno}: #Switches -D must not be negative")
+        else:
+            try:
+                out[sw[1]] = float(val)
+            except ValueError:
+                raise ValueError(f"line {lineno}: #Switches {toks[i - 2]} must be a number: '{val}'")
+    return out
+
+
+def _is_whole_number(text):
+    try:
+        int(text)
+        return True
+    except ValueError:
+        return False
+
+
 def load_param_file(path):
     """Parse and validate a -I parameter file.
 
-    Each non-blank, non-'#' line must have exactly 8 semicolon-separated
-    fields, in order: X;DX;Y;DY;M;D;S;E
-    DX, DY, D, S, E may be left blank (frame edge / no fade / 0 / end of
-    video, respectively). Raises ValueError with a human-readable
-    explanation on any formatting problem.
+    Each non-blank, non-'#' line is one pass: [FILE;]X;DX;Y;DY;M;D;S;E[;T]
+    FILE is present when the first field is not a whole number. DX, DY, D, S,
+    E (and T) may be left blank (frame edge / no fade / 0 / end of video /
+    unused). T (frame time from framerect) is accepted but ignored. Raises
+    ValueError with a human-readable explanation on any formatting problem.
+    Each returned pass has the extra keys "file" (str or None) and "t".
     """
     if not os.path.isfile(path):
         raise ValueError(f"parameter file '{path}' does not exist")
 
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8-sig") as fh:
             raw_lines = fh.readlines()
     except OSError as exc:
         raise ValueError(f"cannot read parameter file '{path}': {exc}") from exc
 
     passes = []
+    defaults = {}          # from the latest '#Switches' line: keys m, d, s, e
+    in_block = False       # inside a '--' ... '--' ignored block
+    block_start = 0
     for lineno, raw in enumerate(raw_lines, 1):
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if line.startswith("--"):          # opens / closes an ignored block
+            in_block = not in_block
+            block_start = lineno
+            continue
+        if in_block or not line or line.startswith("-"):   # '-' = ignored line
+            continue
+        if line.lower().startswith("#switches") and (len(line) == 9 or line[9].isspace()):
+            defaults = parse_switches_line(line[9:], lineno)
+            continue
+        if line.startswith("#"):
             continue
 
         fields = [f.strip() for f in line.split(";")]
-        if len(fields) != 8:
+        file_name = None
+        if not _is_whole_number(fields[0]):
+            file_name = fields[0] or None
+            fields = fields[1:]
+        if len(fields) not in (8, 9):
             raise ValueError(
-                f"line {lineno}: expected 8 fields (X;DX;Y;DY;M;D;S;E), "
-                f"found {len(fields)}: '{line}'"
+                f"line {lineno}: expected [FILE;]X;DX;Y;DY;M;D;S;E[;T], "
+                f"found {len(fields)} field(s) after any FILE: '{line}'"
             )
-        x_s, dx_s, y_s, dy_s, m_s, d_s, s_s, e_s = fields
+        x_s, dx_s, y_s, dy_s, m_s, d_s, s_s, e_s = fields[:8]
+        t_s = fields[8] if len(fields) == 9 else ""
 
         try:
             x = int(x_s)
@@ -246,7 +341,17 @@ def load_param_file(path):
         if (dx is not None and dx <= 0) or (dy is not None and dy <= 0):
             raise ValueError(f"line {lineno}: DX and DY must be positive: '{line}'")
 
-        mode, strength = parse_mode_field(m_s, lineno)
+        if m_s:
+            mode, strength = parse_mode_field(m_s, lineno)
+        else:
+            mode, strength = defaults.get("m", ("G", 50.0))
+
+        if not d_s and "d" in defaults:
+            d_s = str(defaults["d"])
+        if not s_s and "s" in defaults:
+            s_s = str(defaults["s"])
+        if not e_s and "e" in defaults:
+            e_s = str(defaults["e"])
 
         try:
             fade = int(d_s) if d_s else 0
@@ -263,13 +368,44 @@ def load_param_file(path):
         if s is not None and e is not None and e <= s:
             raise ValueError(f"line {lineno}: E must be greater than S: '{line}'")
 
+        try:
+            t = float(t_s) if t_s else None
+        except ValueError:
+            raise ValueError(f"line {lineno}: T must be a number (or blank): '{line}'")
+        if t is not None and t < 0:
+            raise ValueError(f"line {lineno}: T must not be negative: '{line}'")
+
         passes.append({"x": x, "y": y, "dx": dx, "dy": dy,
                         "mode": mode, "strength": strength, "fade": fade,
-                        "start": s, "end": e})
+                        "start": s, "end": e, "file": file_name, "t": t})
 
+    if in_block:
+        print(f"Warning: '--' block opened at line {block_start} of '{path}' is never closed; "
+              f"the rest of the file was ignored.")
     if not passes:
         raise ValueError(f"parameter file '{path}' contains no parameter lines")
     return passes
+
+
+def _norm_path(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def passes_for_file(passes, path):
+    """The passes of a parameter file that apply to the video at path: lines
+    without FILE, plus lines whose FILE is that video."""
+    target = _norm_path(path)
+    return [p for p in passes if p["file"] is None or _norm_path(p["file"]) == target]
+
+
+def files_named_in(passes):
+    """Unique FILE entries of a parameter file, in order of first appearance."""
+    seen, out = set(), []
+    for p in passes:
+        if p["file"] is not None and _norm_path(p["file"]) not in seen:
+            seen.add(_norm_path(p["file"]))
+            out.append(p["file"])
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -282,10 +418,11 @@ def discover_files(args):
     elif args.recursive:
         for root, _dirs, fnames in os.walk(os.getcwd()):
             for fname in fnames:
-                if fname.lower().endswith(VIDEO_EXT):
+                if fname.lower().endswith(VIDEO_EXTS):
                     files.append(os.path.join(root, fname))
     elif args.current_folder:
-        files = [f for f in glob.glob(os.path.join(os.getcwd(), f"*{VIDEO_EXT}"))]
+        files = [os.path.join(os.getcwd(), f) for f in os.listdir(os.getcwd())
+                 if f.lower().endswith(VIDEO_EXTS) and os.path.isfile(f)]
     return sorted(files)
 
 
@@ -323,6 +460,7 @@ def make_output_path(input_path, output_dir, suffix="_blurred", create_dir=True)
         check_output_dir(directory)
     base = os.path.splitext(os.path.basename(input_path))[0]
     ext = os.path.splitext(input_path)[1]
+    ext = OUTPUT_EXT_MAP.get(ext.lower(), ext)
     candidate = os.path.join(directory, f"{base}{suffix}{ext}")
     return unique_output_path(candidate)
 
@@ -873,13 +1011,13 @@ def parse_args():
         help="Show version number and exit (all other switches are ignored)",
     )
 
-    src = parser.add_mutually_exclusive_group(required=True)
+    src = parser.add_mutually_exclusive_group()
     src.add_argument("-F", dest="file_pattern", metavar="mm",
                       help='Input filename or wildcard pattern, e.g. "movie*.mp4"')
     src.add_argument("-R", dest="recursive", action="store_true",
-                      help="Recursively process all .mp4 files in this folder and subfolders")
+                      help="Recursively process all video files in this folder and subfolders")
     src.add_argument("-C", dest="current_folder", action="store_true",
-                      help="Process all .mp4 files in the current folder")
+                      help="Process all video files in the current folder")
 
     parser.add_argument("-O", dest="output_dir", metavar="ff",
                          help="Output folder (default: same folder as source file)")
@@ -907,8 +1045,9 @@ def parse_args():
                               "B box blur, M median, S solid fill. E.g. '-M P 60'. "
                               "Default: G 50")
     parser.add_argument("-I", dest="param_file", metavar="ii",
-                         help="Read blur parameters from file ii (X;DX;Y;DY;M;D;S;E per line); "
-                              "overrides -X/-DX/-Y/-DY/-M/-D/-S/-E")
+                         help="Read blur parameters from file ii ([FILE;]X;DX;Y;DY;M;D;S;E[;T] "
+                              "per line); overrides -X/-DX/-Y/-DY/-M/-D/-S/-E. If every line "
+                              "names a FILE, -F/-R/-C may be omitted")
     parser.add_argument("-D", dest="fade", type=int, default=0, metavar="dd",
                          help="Fade: grow the blur box by dd pixels on each side, linearly "
                               "ramping the effect strength from full at the box edge to 0 at "
@@ -933,6 +1072,9 @@ def parse_args():
         args.mode, args.strength = mode_char, strength
     else:
         args.mode, args.strength = "G", 50.0
+
+    if not (args.file_pattern or args.recursive or args.current_folder) and not args.param_file:
+        parser.error("one of -F, -R, -C is required (or -I with a list file that names its files)")
 
     if args.fade < 0:
         parser.error("-D must not be negative")
@@ -976,9 +1118,15 @@ def run(args):
     if not args.dry_run:
         cv2 = ensure_module("cv2", "opencv-python")
 
-    files = discover_files(args)
+    if not (args.file_pattern or args.recursive or args.current_folder):
+        # -I only: the files come from the FILE column of the list.
+        if any(p["file"] is None for p in blur_passes_from_file):
+            sys.exit("ERROR: without -F/-R/-C every line of the parameter file must name a FILE")
+        files = files_named_in(blur_passes_from_file)
+    else:
+        files = discover_files(args)
     if not files:
-        logger.error("No matching .mp4 files found.")
+        logger.error("No matching video files found.")
         sys.exit(1)
 
     if args.dry_run:
@@ -989,7 +1137,13 @@ def run(args):
     succeeded, failed = 0, 0
     for path in files:
         try:
-            process_file(path, args, ffmpeg_exe, blur_passes_from_file, logger)
+            file_passes = blur_passes_from_file
+            if blur_passes_from_file is not None:
+                file_passes = passes_for_file(blur_passes_from_file, path)
+                if not file_passes:
+                    logger.info(f"Skipping {path}: no lines for it in '{args.param_file}'.")
+                    continue
+            process_file(path, args, ffmpeg_exe, file_passes, logger)
             succeeded += 1
         except KeyboardInterrupt:
             raise

@@ -1,5 +1,5 @@
 # Example -I parameter file for blur_video.py
-# Format: X;DX;Y;DY;M;D;S;E
+# Format: [FILE;]X;DX;Y;DY;M;D;S;E[;T]   (FILE and T optional; see the man page)
 #   X,Y     upper-left corner of the region
 #   DX,DY   width/height (blank = extend to frame edge)
 #   M       mode letter + strength 0-100, no separator (e.g. G70, P45, S0)

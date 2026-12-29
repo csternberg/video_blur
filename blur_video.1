@@ -1,6 +1,6 @@
-.TH BLUR_VIDEO.PY 1 "2026-09-25" "blur_video.py 1.0.0" "User Commands"
+.TH BLUR_VIDEO.PY 1 "2026-09-25" "blur_video.py 1.1.0" "User Commands"
 .SH NAME
-blur_video.py \- obscure a rectangular region (or the whole frame) of one or more MP4 videos
+blur_video.py \- obscure a rectangular region (or the whole frame) of one or more videos
 .SH SYNOPSIS
 .B blur_video.py
 .RB ( \-F
@@ -64,7 +64,22 @@ never opens or decodes a video and therefore does not need
 .BR opencv-python .
 .SH FILE SELECTION
 Exactly one of the following three is required, and they are mutually
-exclusive:
+exclusive, unless
+.B \-I
+is given with a parameter file whose every line names a
+.B FILE
+(see
+.BR "BATCH PARAMETER FILE" ),
+in which case the files are taken from the list and all three may be omitted.
+Recognised video extensions (case-insensitive) are
+.BR .mp4 ", " .mov ", " .mkv ", " .avi ", " .m4v ", " .wmv " and " .webm .
+Output is always H.264 video; for
+.B .wmv
+and
+.B .webm
+inputs the output file is an
+.B .mp4
+instead.
 .TP
 .BI \-F " mm"
 Process a single input file, or a shell-style wildcard pattern, given as
@@ -74,14 +89,11 @@ first, e.g.
 .BR "\-F \(dqmovie*.mp4\(dq" .
 .TP
 .B \-R
-Recursively process every
-.B .mp4
-file in the current directory and all subdirectories.
+Recursively process every video file in the current directory and all
+subdirectories.
 .TP
 .B \-C
-Process every
-.B .mp4
-file in the current directory only (not recursive).
+Process every video file in the current directory only (not recursive).
 .SH OUTPUT OPTIONS
 .TP
 .BI \-O " ff"
@@ -283,12 +295,16 @@ be judged on its own.
 Read blur parameters from the text file
 .I ii
 instead of from the command line. Every line's parameters are applied,
-in order, to
+in order, to the matched input files (lines without a
+.B FILE
+to
 .B every
-matched input file, chained together into a single encode (i.e. one
-output file per input, with all passes' effects baked in). This is
+matched file, lines with a
+.B FILE
+only to that file), chained together into a single encode (i.e. one
+output file per input, with all applicable passes' effects baked in). This is
 meant for applying several distinct blurred regions to the same file in
-one pass.
+one pass. A matched file that no line applies to is skipped with a message.
 .PP
 When
 .B \-I
@@ -306,13 +322,30 @@ it doesn't fit exactly.
 .SS Parameter file format
 Each non-blank line that does not start with
 .B #
-is one pass, with exactly eight semicolon-separated fields in this
-order:
+is one pass, with semicolon-separated fields in this order:
 .PP
 .RS
-.B X;DX;Y;DY;M;D;S;E
+.B [FILE;]X;DX;Y;DY;M;D;S;E[;T]
 .RE
 .PP
+.TP
+.B FILE
+Optional. Path of the video this pass applies to, relative to the current
+folder or absolute. It is present when the first field is not a whole
+number (a file name consisting only of digits must therefore be written
+as e.g.
+.BR ./123 ).
+File names must not contain
+.BR ; .
+Without
+.B FILE
+the pass applies to every matched file (the pre-1.1 behaviour). If every
+line has a
+.BR FILE ,
+.BR \-F ", " \-R " and " \-C
+may be omitted and the files are taken from the list. This is the format
+written by
+.BR framerect.py .
 .TP
 .B X, Y
 Upper-left corner of the region. Required, whole numbers, not negative.
@@ -340,6 +373,47 @@ for no feathering.
 .B S, E
 Start and end time in seconds for this pass. May be left blank, meaning
 0 and end-of-video respectively.
+.TP
+.B T
+Optional. Time in seconds of the video frame the rectangle was marked on
+(written by
+.BR framerect.py ).
+Accepted and ignored. May be left blank.
+.SS Comments, ignored lines and default switches
+.IP \(bu 2
+Blank lines and lines starting with
+.B #
+are comments.
+.IP \(bu 2
+A line starting with
+.B \-
+(one dash) is ignored.
+.IP \(bu 2
+A line starting with
+.B \-\-
+(two dashes) starts an ignored block: it and everything up to and including the
+next line starting with
+.B \-\-
+are ignored. A block that is never closed ignores the rest of the file, and a
+warning is printed.
+.IP \(bu 2
+A line starting with
+.B #Switches
+(case-insensitive) supplies default values for the following lines, using
+command-line style switches, e.g.
+.BR "#Switches \-M G70 \-D 6 \-S 5 \-E 10" .
+Only
+.BR \-M " (mode and strength, " "G70" " or " "G 70" ),
+.BR \-D ", " \-S " and " \-E
+are allowed. A default is used for each following line whose own
+.BR M ", " D ", " S " or " E
+field is blank; a non-blank field (including an explicit
+.BR 0 )
+on the line always wins. The defaults stay in effect until the next
+.B #Switches
+line, which replaces them completely (a bare
+.B #Switches
+clears them).
 .PP
 Example file with two passes, the first a heavily pixelated region
 starting 5 seconds in, the second a lightly feathered Gaussian blur
@@ -350,6 +424,19 @@ covering the whole clip:
 .ft CR
 20;80;20;60;P80;5;5;
 150;100;100;90;G40;10;;
+.ft
+.fi
+.RE
+.PP
+Example with files named (as written by framerect.py; M, D, S, E blank, T
+present), usable with no
+.BR \-F / \-R / \-C :
+.PP
+.RS
+.nf
+.ft CR
+clip1.mp4;100;300;50;200;;;;;0.000
+holiday/clip2.mov;20;120;40;80;G70;6;;;12.500
 .ft
 .fi
 .RE
@@ -383,7 +470,7 @@ is present, even if they would otherwise be invalid or incomplete.
 .TP
 .B \-V
 Print the program name and version number (e.g.
-.BR "blur_video.py 1.0.0" )
+.BR "blur_video.py 1.1.0" )
 and exit immediately. Like
 .BR \-H ,
 all other switches are ignored when
@@ -404,9 +491,8 @@ itself fails partway through for any other reason.
 .SH ERROR HANDLING
 Problems with an individual input file \(em it no longer exists, is
 empty, cannot be read due to permissions, or is not actually a valid
-video despite the
-.B .mp4
-name or extension \(em cause that file to be skipped, with the run
+video despite its
+video file name extension \(em cause that file to be skipped, with the run
 continuing on to the remaining files. The same applies to an output
 location that cannot be created or is not writable (e.g. a read-only
 folder given to
@@ -550,17 +636,21 @@ never re-encoded, for both the main output and test clips (except the
 test clip's own audio track, which is re-encoded to AAC alongside its
 frame-accurate video re-encode).
 .IP \(bu 2
-.B File discovery for \-R and \-C only matches the
-.B .mp4
-extension, case-insensitively; other container formats (
-.BR .mov ,
-.B .mkv
-etc.) are not matched even though ffmpeg itself could process them.
+.B File discovery for \-R and \-C matches
+.BR .mp4 ", " .mov ", " .mkv ", " .avi ", " .m4v ", " .wmv " and " .webm
+(case-insensitive). The output is always H.264 in the source's container;
+.B .wmv
+and
+.B .webm
+sources are written as
+.BR .mp4 .
 .IP \(bu 2
 .B Only one blur pass per line is supported in the parameter file;
 overlapping regions across different lines are blended in file order
 (later lines drawn on top of earlier ones), not merged or averaged.
 .SH SEE ALSO
-.BR ffmpeg (1)
+.BR ffmpeg (1),
+.BR framerect.py
+(companion tool: mark rectangles with the mouse and write a parameter file)
 .SH AUTHOR
 Not applicable \(em generated for local use.
