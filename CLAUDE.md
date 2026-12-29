@@ -160,7 +160,7 @@ and `load_param_file()`'s line-validation error messages.
 - Output filenames never overwrite: `unique_output_path()` appends
   `_00`, `_01`, ... until a name is free.
 
-## Companion tool: framerect.py (same repo since 1.1.0)
+## Companion tool: framerect.py (same repo since 1.1.0; both scripts 1.2.0)
 
 `framerect.py` (single file, same folder) lets the user mark rectangles on video frames with the
 mouse and writes them as a `-I` parameter file; with `b` (single video) it runs
@@ -172,7 +172,9 @@ is the contract between them and must be changed in both places (plus README and
 - `FILE` optional, detected by the first field not being a whole number; relative to cwd. Lines with
   FILE apply only to that file; without it to every matched file (legacy). With FILE on every line,
   `-F/-R/-C` may be omitted (files come from the list: `files_named_in()`, `passes_for_file()`).
-- `T` = frame time written by framerect; parsed and ignored by blur_video.
+- `T` = frame time written by framerect. It does not affect blurring; with `-I list -T` it is where each
+  line's 5 s sample clip starts (T, else S, else 0). `resolve_passes()` must carry `"t"` through
+  (it once dropped it, so the samples always started at 0).
 - List-file extras (blur_video only; framerect neither reads nor writes them): `#` comment, `-` ignored line,
   `--` ... `--` ignored block (unclosed = warning, rest ignored), `#Switches -M G70 -D 6 -S 5 -E 10`
   = defaults for blank M/D/S/E of following lines until the next `#Switches` (replaces fully; non-blank
@@ -182,12 +184,24 @@ is the contract between them and must be changed in both places (plus README and
   (`VIDEO_EXTS` in both). blur_video always encodes H.264, so `.wmv`/`.webm` sources get an `.mp4`
   output (`OUTPUT_EXT_MAP`).
 
-framerect design notes: custom OpenCV window (`Viewer`), no `selectROI`; case-insensitive switches via
-`normalize_argv()`; coordinates always in original-frame pixels; records buffered per video, written on
-`n`/`b`; `s` discards; Esc/c stops and discards the current video's unsaved ones; zoom `z`/`x`/`0`/wheel
+framerect design notes: custom OpenCV window (`Viewer`), no `selectROI`; window = name/path bar on top + video area (black padding so
+the bars always fit; video centred, `pad_l`/`pad_t`) + status bar below, so nothing overlays the frame
+(mouse x/y are shifted by `pad_l`, `BANNER_H + pad_t`; clicks outside the video are ignored); case-insensitive switches via
+`normalize_argv()`; coordinates always in original-frame pixels; records buffered per video and committed on `n`/`p`/`b` (kept in `results`, keyed by video index; the
+`-o` file is rewritten in full each time, stdout output is printed at the end); `p` goes back to the previous
+openable video and restores its rectangles; `s` discards; Esc/c stops and discards the current video's unsaved ones; zoom `z`/`x`/`0`/wheel
 keeps the point under the mouse fixed, pan with right/middle-drag or `ijkl`; time with Left/Right (1 s) and
 `,`/`.` (1 frame). Tested headlessly only (monkeypatched `cv2.imshow/waitKeyEx/setMouseCallback` on
 generated MJPG .avi files); the real window should be checked by hand after drawing/zoom changes.
+
+## Docs map
+
+- `README.md`: the whole suite (blur_video switches, list-file format summary, framerect switches/keys).
+- `blur_video.1` (blur_video.py), `blur_video.5` (list-file format, the spec), `framerect.1`.
+- `examples/`: `passes.txt` (no FILE), `framerect_output.txt` (FILE+T), `advanced.txt` (comments, `-`, `--`, `#Switches`).
+- Any change to the list format or a switch means: code docstring/help, man page(s), README, examples.
+- Switches of both scripts are case-insensitive (`normalize_argv()` in each; blur_video upper-cases `-x`
+  style switches, lower-cases `--long` ones).
 
 ## Status (2026-12-29)
 
@@ -196,7 +210,10 @@ generated MJPG .avi files); the real window should be checked by hand after draw
   `#` / `-` / `--` ... `--` / `#Switches` list-file rules; framerect 1.1.0 (multi-video `-c/-r`, `-o/-w`,
   `-m/-d`, zoom/pan, time stepping, banner, `b` hand-off to blur_video).
 - The user tested the real framerect window and the blur hand-off by hand (2026-12-29) and reported
-  that it works; committed and pushed to `csternberg/video_blur` `main`.
+  that it works; pushed as c2bba3c. Afterwards (1.2.0): `-T` sample clips start
+  at the line's T, case-insensitive blur_video switches, framerect step size keys `1`-`9`,`0` (N seconds /
+  N frames; zoom-fit moved from `0` to `f`), new man pages, README rewrite, new examples, framerect bars outside the video (black padding), `p` = previous video.
+  Verified headlessly only (simulated keys/mouse and rendered frames); hand-test the real window after changes.
 - Decisions to keep: with `-I`, command-line `-M/-D/-S/-E/-X/-Y/-DX/-DY` stay ignored (a bare `#Switches`
   resets to built-ins G50 / no fade / 0 / end of video, not to the command line); `#Switches` is
   blur_video-only, framerect keeps writing per-line M/D from `-m/-d`; `T` is parsed but ignored.

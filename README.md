@@ -1,39 +1,38 @@
 # blur_video
 
-Obscure a rectangular region (or the entire frame) of one or more videos
-(`.mp4 .mov .mkv .avi .m4v .wmv .webm`) — Gaussian blur, pixelation, box blur, a median filter, or a solid
-fill — powered by ffmpeg.
+Obscure rectangular regions (or the entire frame) of videos — Gaussian blur, pixelation, box blur,
+a median filter, or a solid fill — powered by ffmpeg. Works on `.mp4 .mov .mkv .avi .m4v .wmv .webm`.
 
-## Features
+The suite has two scripts that share one list-file format:
 
-- Region or whole-frame effects, five modes: `G` Gaussian, `P` pixelate,
-  `B` box blur, `M` median, `S` solid fill
-- Optional soft-edge feathering (`-D`) with a linear falloff at the border
-- Time-windowed effects (`-S` / `-E`)
-- Batch mode (`-I`): apply several independently-configured passes to
-  every matched file from one parameter file, chained into a single encode;
-  the list can also name its files (`FILE;...`), so no `-F/-R/-C` is needed
-- Companion tool `framerect.py`: mark the rectangles with the mouse and
-  write that parameter file for you (see below)
-- 5-second test-clip preview (`-T`) before committing to a full run
-- Dry-run mode (`-N`)
-- Recursive / current-folder / wildcard file selection (`-R` / `-C` / `-F`)
-- Installs its own Python prerequisites on first run (`opencv-python`,
-  `imageio-ffmpeg` — the latter bundles ffmpeg itself, so no separate
-  system ffmpeg install is required)
-- Graceful per-file error handling with an on-demand error log
-  (`blur_errors.log`, only created if something actually fails)
-- Clean Ctrl-C interruption — no partial output files left behind
+| Script | Role |
+|---|---|
+| **`blur_video.py`** | The main app. Blurs the given regions of one or many videos. |
+| `framerect.py` | Accessory. Shows video frames, lets you mark the rectangles with the mouse, and writes the list file for `blur_video.py -I` (or runs it for you). |
+
+Typical workflow:
+
+```bash
+python framerect.py -r -o rects.txt       # mark rectangles on every video below here
+python blur_video.py -I rects.txt -T      # check: 5 s samples starting at each marked frame
+python blur_video.py -I rects.txt         # blur for real
+```
+
+## Contents
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [blur_video.py](#blur_videopy) — switches, effects, test mode, errors
+- [The list file](#the-list-file--i) — format shared by both tools
+- [framerect.py](#framerectpy) — switches, keys, output
+- [Man pages](#man-pages) · [Examples](#examples) · [License](#license)
 
 ## Requirements
 
 - Python 3.8+
-- Internet access on first run only, so `pip` can fetch `opencv-python`
-  and `imageio-ffmpeg` if they aren't already installed. To pre-install:
-
-  ```bash
-  pip install -r requirements.txt
-  ```
+- `opencv-python` and `imageio-ffmpeg` (the latter bundles ffmpeg, so no separate ffmpeg install).
+  Both scripts need `opencv-python`; `blur_video.py` installs missing packages with `pip` on first run
+  (internet needed once). To pre-install: `pip install -r requirements.txt`.
 
 ## Quick start
 
@@ -41,13 +40,13 @@ fill — powered by ffmpeg.
 # Blur a fixed region for the whole video
 python blur_video.py -F movie.mp4 -X 100 -Y 50 -DX 300 -DY 200 -M G 70
 
-# Pixelate the whole frame from 10s to 20s
+# Pixelate the whole frame from 10 s to 20 s
 python blur_video.py -F movie.mp4 -A -S 10 -E 20 -M P 90
 
-# Preview a soft-edged box blur before running for real
+# Preview a soft-edged box blur on a 5 s clip before running for real
 python blur_video.py -F movie.mp4 -X 100 -Y 50 -DX 300 -DY 200 -M B 70 -D 12 -T
 
-# Apply several different blurred regions to every video in a folder
+# Several regions on every video in a folder, from a list file
 python blur_video.py -C -I examples/passes.txt
 
 # Mark the rectangles with the mouse, then blur exactly those
@@ -55,87 +54,177 @@ python framerect.py -r -o rects.txt
 python blur_video.py -I rects.txt
 ```
 
-## framerect.py — mark rectangles with the mouse
+## blur_video.py
 
-Shows a video frame, lets you drag rectangles, and writes them as a
-`blur_video.py -I` parameter file. Needs `opencv-python` (also used by
-blur_video).
+All switches are **case-insensitive** (`-i` = `-I`, `-dx` = `-DX`, `--HELP` = `--help`).
 
-```bash
-python framerect.py movie.mp4 -t 12.5          # one video, frame at 12.5 s
-python framerect.py -c -o rects.txt            # all videos in this folder, one at a time
-python framerect.py -r -o rects.txt -m G70 -d 6   # ... and sub folders; blur mode G70, 6 px fade
-```
+### Choosing the videos (exactly one, unless `-I` names its files)
 
 | Switch | Meaning |
 |---|---|
-| `VIDEO` | A single video (omit with `-c` / `-r`) |
-| `-c`, `--current` | All videos in the current folder |
-| `-r`, `--recursive` | All videos in the current folder and sub folders |
-| `-t S`, `--time S` | Frame time in seconds shown first (default 0) |
-| `-o FILE`, `--output FILE` | Write the list to FILE (default: print to screen) |
-| `-w`, `--overwrite` | Overwrite FILE (default: `FILE_01`, `FILE_02`, ...) |
-| `-m Gnn`, `--mode Gnn` | Mode letter + strength for the M column, e.g. `G70`, `P45` |
-| `-d PX`, `--fade PX` | Fade width for the D column |
-| `-h`, `--help` / `-v`, `--version` | Help / version |
+| `-F mm` | One file or a wildcard pattern, e.g. `"movie*.mp4"` (quote it) |
+| `-C` | All videos in the current folder |
+| `-R` | All videos in the current folder and all sub folders |
 
-Switches are case-insensitive. Unreadable or invalid videos are skipped with a message.
+With `-I listfile` whose every line names a `FILE`, none of these is needed — the videos come from the list.
 
-Output, one line per rectangle (the `blur_video.py -I` format, see below):
+### Choosing the region and effect (without `-I`)
 
-```
-(path/)video-filename;x;dx;y;dy;M;D;S;E;t
-```
-
-`path/` is relative to the current folder (`/` separators); `x,y` = upper-left corner, `dx` = width,
-`dy` = height in pixels of the original frame; `M`, `D` from `-m`, `-d` (blank by default);
-`S`, `E` blank; `t` = time in seconds of the frame the rectangle was marked on.
-
-In the window (a banner shows the video name and folder; `h` or `?` shows this list on screen):
-
-| Input | Action |
+| Switch | Meaning |
 |---|---|
-| left-drag | Mark a rectangle |
-| right/middle-drag, `i` `k` `j` `l` | Pan the view (when zoomed) |
-| mouse wheel, `z` / `x` / `0` | Zoom in / out / back to fit |
-| `Enter` / `Space` | Record the rectangle (several per video allowed) |
-| `u` | Undo the last recorded rectangle of this video |
-| `n` | Next video (writes this video's rectangles) |
-| `s` | Skip video (nothing written for it) |
-| `b` | Single video only: write the rectangles and run `blur_video.py -I` on them |
-| `Left` / `Right`, `,` / `.` | Step time -/+ 1 s, -/+ 1 frame |
-| `Esc` / `c` | Cancel and stop (current video's unsaved rectangles are discarded) |
+| `-A` | Blur the entire frame (not with `-X/-Y/-DX/-DY`, `-D` or `-I`) |
+| `-X xx`, `-Y yy` | Upper-left corner of the region (both required unless `-A`/`-I`) |
+| `-DX xx1`, `-DY yy1` | Width / height of the region (blank = to the frame edge; clamped to the frame) |
+| `-M mode gg` | Effect and strength 0–100 (default `G 50`), see below |
+| `-D dd` | Fade: grow the box by `dd` px per side with the effect ramping from full to 0 (soft edge). Not with `-A` |
+| `-S ss`, `-E ee` | Start / end time in seconds of the effect (default: whole video) |
 
-Keys are case-insensitive. Lines are written when you press `n` (or `b`), so earlier videos survive a cancel.
+Effect modes (`-M`):
 
-## Parameter file format (`-I`)
+| Mode | Effect | Strength `gg` means |
+|---|---|---|
+| `G` | Gaussian blur | blur radius (100 = fully flattened) |
+| `P` | Pixelate / mosaic | block coarseness (100 = huge blocks) |
+| `B` | Box blur | blur radius, blockier than Gaussian |
+| `M` | Median filter | smoothing radius (capped for speed) |
+| `S` | Solid fill | brightness: 0 black … 100 white (always opaque) |
 
-One pass per line, `;`-separated, blank lines and `#` comments ignored:
+### Other switches
+
+| Switch | Meaning |
+|---|---|
+| `-I ii` | Read the passes from list file `ii` instead of the command line ([format](#the-list-file--i)). `-X -Y -DX -DY -M -D -S -E` on the command line are then ignored |
+| `-O ff` | Output folder (default: next to each source). Existing names are never overwritten: `_00`, `_01`, … is appended |
+| `-T` | **Test mode**: instead of the full video, make a 5 s clip. Without `-I`: an original and a blurred clip starting at `-S` (or 0). With `-I`: an original and a blurred clip **per list line**, each starting at that line's `T` (the frame time marked in framerect), else its `S`, else 0 |
+| `-N` | Dry run: show what would happen; no video is opened and nothing is written |
+| `-H`, `-h`, `--help` | Help |
+| `-V`, `--version` | Version |
+
+Output is `name_blurred.ext` (test clips: `name_test-orig…`, `name_test_blurred…`), always H.264.
+`.wmv` and `.webm` sources are written as `.mp4`.
+
+### Errors and interruption
+
+Unreadable, empty or invalid video files (and unwritable output folders) are skipped with a message;
+the run continues. Skipped files are logged to `blur_errors.log` in the current folder — created only
+if something fails. Ctrl-C stops cleanly and removes the file being written. Exit status: `0` done
+(check the "N failed" summary), `1` no files matched / bad list file, `2` bad switch combination,
+`130` interrupted.
+
+## The list file (`-I`)
+
+One pass (rectangle) per line, fields separated by `;`:
 
 ```
 [FILE;]X;DX;Y;DY;M;D;S;E[;T]
 ```
 
-`FILE` (optional) restricts the pass to that video, so a list can cover many videos and
-`-F/-R/-C` can be omitted; without it the pass applies to every matched file. `M` = mode letter +
-strength (`G70`; blank = `G50`), `D` = fade px, `S`/`E` = start/end seconds, `T` = frame time
-(accepted, ignored). Details: the man page.
+| Field | Meaning | Blank means |
+|---|---|---|
+| `FILE` (optional) | Video this line applies to, relative to the current folder or absolute. Recognised by the first field not being a whole number | applies to every selected video |
+| `X`, `Y` | Upper-left corner in pixels (required) | — |
+| `DX`, `DY` | Width, height in pixels | to the frame edge |
+| `M` | Mode letter + strength with no separator: `G70`, `P45`, `B60`, `M20`, `S0` | `G50` |
+| `D` | Fade width in px | hard edge |
+| `S`, `E` | Start / end time of the effect in seconds | 0 / end of video |
+| `T` (optional) | Frame time (s) the rectangle was marked on; doesn't affect blurring, but with `-T` it is where the 5 s sample starts | — |
 
-Other lines: `# ...` comment; `- ...` ignored line; a line starting with `--` begins an ignored block
-that ends at the next `--` line; `#Switches -M G70 -D 6 -S 5 -E 10` gives default mode/fade/start/end
-for the following lines whose own field is blank (until the next `#Switches`). Handled by
-`blur_video.py` only; framerect writes plain lines.
+Other lines:
 
-## Full reference
+| Line | Meaning |
+|---|---|
+| blank, or starting with `#` | comment |
+| starting with `-` | ignored line |
+| starting with `--` | begins an ignored block that ends at the next line starting with `--` |
+| `#Switches -M G70 -D 6 -S 5 -E 10` | defaults for blank `M`/`D`/`S`/`E` of the following lines, until the next `#Switches` (which replaces it; a bare `#Switches` clears it). A non-blank field on a line always wins |
 
-Every switch, the parameter-file format, exit codes, and known caveats
-are documented in the man page:
+All passes that apply to a video (its own `FILE` lines plus lines without `FILE`) are chained into **one**
+encode, wherever they stand in the list; later lines are drawn on top of earlier ones where they overlap.
+A video with no applicable line is skipped. The whole file is validated before anything runs.
+See [`blur_video.5`](blur_video.5) for the full specification and [`examples/`](examples).
+
+## framerect.py
+
+Shows a frame of a video — or of every video in the folder, one at a time — and lets you drag
+rectangles with the mouse. Coordinates are always in pixels of the original frame, regardless of
+window scaling or zoom. Switches are case-insensitive.
 
 ```bash
-man ./blur_video.1
+python framerect.py movie.mp4 -t 12.5             # one video, first frame shown at 12.5 s
+python framerect.py -c -o rects.txt               # all videos in this folder
+python framerect.py -r -o rects.txt -m G70 -d 6   # ... and below; write mode G70 and 6 px fade
 ```
 
-(or open `blur_video.1` directly if `man` isn't installed).
+| Switch | Meaning |
+|---|---|
+| `VIDEO` | A single video (omit with `-c` / `-r`) |
+| `-c`, `--current` | All videos in the current folder, one at a time |
+| `-r`, `--recursive` | ... and all sub folders |
+| `-t S`, `--time S` | Time (s) of the frame shown first (default 0). Videos shorter than that are skipped |
+| `-o FILE`, `--output FILE` | Write the list to `FILE` (default: print it when finished). The file is kept up to date each time you leave a video with `n` or `p` |
+| `-w`, `--overwrite` | Overwrite `FILE` (default: `FILE_01`, `FILE_02`, … before the extension) |
+| `-m Gnn`, `--mode Gnn` | Mode + strength for the `M` column of every line, e.g. `G70` |
+| `-d PX`, `--fade PX` | Fade width for the `D` column |
+| `-h`, `--help`, `-v`, `--version` | Help / version |
+
+Invalid or unreadable videos are skipped with a message.
+
+Output is one line per rectangle in the list-file format; `framerect.py` fills `FILE`, `X`, `DX`, `Y`,
+`DY`, `M`, `D` and `T`, and leaves `S` and `E` blank:
+
+```
+(path/)video-filename;x;dx;y;dy;M;D;;;t
+```
+
+`path/` is relative to the current folder with `/` separators; `t` is the time of the frame that
+was displayed when you recorded the rectangle.
+
+### In the window
+
+A bar above the video shows `[i/N]`, the video name and its folder; a bar below it shows time, frame,
+zoom, the rectangle, the step size and how many rectangles are recorded. Both bars are outside the picture
+(narrow videos are padded with black so the text always fits). Recorded rectangles are green,
+the one you are marking is red. `h` / `?` shows the key list on screen.
+
+| Input | Action |
+|---|---|
+| left-drag | Mark a rectangle |
+| `Enter` / `Space` | Record the rectangle (several per video are allowed) |
+| `u` | Undo the last recorded rectangle of this video |
+| `n` | Next video (keeps and writes this video's rectangles; on the last video: finish) |
+| `p` | Previous video (keeps this video's rectangles; the earlier rectangles of that video come back and can be changed) |
+| `s` | Skip the video — nothing is written for it |
+| `b` | Single video only: write the rectangles and run `blur_video.py -I` on them |
+| `Left` / `Right` | Go back / forward **N seconds** |
+| `,` / `.` | Go back / forward **N frames** |
+| `1` … `9`, `0` | Set the step **N** (1–9; `0` = 10) for the two rows above; default 1 |
+| `z` / `x` / `f` | Zoom in (2×, 4×, 8×) / zoom out / back to fit; keeps the point under the mouse |
+| wheel | Zoom in / out at the mouse |
+| right- or middle-drag, `i` `k` `j` `l` | Pan the view when zoomed |
+| `Esc` / `c` | Cancel and stop (the current video's unsaved rectangles are discarded) |
+| `h` / `?` | Show / hide the key help |
+
+Keys are case-insensitive; closing the window also cancels. Seeking is by frame number
+(time = frame / fps), so for some codecs a frame can be a few frames off; the time written is that of
+the frame actually shown.
+
+## Man pages
+
+| Page | Topic |
+|---|---|
+| [`blur_video.1`](blur_video.1) | `blur_video.py`: every switch, effects, test mode, errors, exit codes |
+| [`blur_video.5`](blur_video.5) | The list-file format (shared by both tools) |
+| [`framerect.1`](framerect.1) | `framerect.py`: switches, keys, output |
+
+View with `man ./blur_video.1` (or open the file in a text editor if `man` isn't installed).
+
+## Examples
+
+| File | Shows |
+|---|---|
+| [`examples/passes.txt`](examples/passes.txt) | Lines without `FILE`: applied to every video selected with `-F/-R/-C` |
+| [`examples/framerect_output.txt`](examples/framerect_output.txt) | What `framerect.py` writes: `FILE` and `T` set, several rectangles per video |
+| [`examples/advanced.txt`](examples/advanced.txt) | Comments, ignored lines, `--` blocks and `#Switches` defaults |
 
 ## License
 

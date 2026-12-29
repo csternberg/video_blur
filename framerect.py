@@ -23,29 +23,39 @@ import tempfile
 import cv2
 import numpy as np
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".m4v", ".wmv", ".webm"}
 WIN = "framerect"
 BLUR_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "blur_video.py")
 MAX_W, MAX_H = 1600, 900
 ZOOMS = [1, 2, 4, 8]
+BANNER_H = 44   # height of the name/path bar above the video frame
+STATUS_H = 66   # height of the status bar below the video frame (3 text lines)
+TEXT_SCALE = 0.55
+# widest status texts, used to make the window wide enough for the bars
+WIDEST_TEXTS = ["t=00000.000s  frame 0000000  zoom 8x  |  step 10",
+                "x=00000 dx=00000 y=00000 dy=00000  |  recorded: 000  |  h = help",
+                "Step: 10 s (arrows) / 10 frame(s) (, .)"]
 
 KEYS_LEFT = {2424832, 65361}
 KEYS_RIGHT = {2555904, 65363}
 
 HELP_LINES = [
-    "Mouse: left-drag = mark rectangle, right/middle-drag = pan (when zoomed)",
-    "Mouse wheel : zoom in / out at the mouse position",
+    "Mouse: left-drag = mark rectangle",
+    "  right/middle-drag = pan (zoomed), wheel = zoom",
     "Enter / Space : record rectangle",
-    "u : undo last recorded rectangle of this video",
-    "n : next video (writes this video's rectangles)",
-    "b : (single video) write rectangles and run blur_video on it",
-    "s : skip video (nothing written for it)",
-    "z : zoom in (2x, 4x, 8x)    x : zoom out    0 : back to fit",
-    "i / k / j / l : pan up / down / left / right (when zoomed)",
-    "Left / Right : -/+ 1 second      , / . : -/+ 1 frame",
-    "Esc / c : cancel and stop (this video's unsaved rectangles are lost)",
+    "u : undo last recorded rectangle",
+    "n : next video (writes its rectangles)",
+    "p : previous video (keeps this one's rectangles)",
+    "s : skip video (nothing written)",
+    "b : (single video) write and run blur_video",
+    "z / x / f : zoom in / zoom out / fit",
+    "i k j l : pan up / down / left / right",
+    "Left / Right : -/+ N seconds",
+    ", / . : -/+ N frames",
+    "1..9, 0 : set step N (0 = 10)",
+    "Esc / c : cancel and stop (unsaved rectangles lost)",
     "h or ? : show / hide this help",
 ]
 
@@ -71,7 +81,8 @@ def build_parser():
         description="Mark rectangles on video frames and record x, dx, y, dy, t.",
         epilog="Switches are case-insensitive (-C == -c, --OverWrite == --overwrite). "
                "Keys in the window: Enter/Space record, n next video, s skip video, "
-               "z zoom, u undo, Left/Right and ,/. step time, Esc/c cancel, h help.")
+               "z/x/f zoom, u undo, Left/Right and ,/. step time by N (set N with 1-9, 0=10), "
+               "b blur (single video), Esc/c cancel, h help.")
     ap.add_argument("video", nargs="?", help="a single video file (omit when using -c or -r)")
     ap.add_argument("-c", "--current", action="store_true",
                     help="process all videos in the current folder, one at a time")
@@ -168,6 +179,13 @@ class Viewer:
         self.fh, self.fw = self.frame.shape[:2]
         self.fit = min(1.0, MAX_W / self.fw, MAX_H / self.fh)
         self.dw, self.dh = max(1, int(self.fw * self.fit)), max(1, int(self.fh * self.fit))
+        # Window = top bar + video (padded with black if narrower than the bars) + bottom bar.
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        text_w = max(cv2.getTextSize(t, font, TEXT_SCALE, 1)[0][0] for t in WIDEST_TEXTS + HELP_LINES) + 16
+        self.win_w = max(self.dw, text_w)
+        self.pad_l = (self.win_w - self.dw) // 2
+        self.area_h = max(self.dh, 20 * len(HELP_LINES) + 16)   # tall enough for the help overlay
+        self.pad_t = (self.area_h - self.dh) // 2
         self.zoom_i = 0
         self.ox = self.oy = 0.0
         self.rect = None      # (x0, y0, x1, y1) in frame coords, may be un-normalised
@@ -177,6 +195,7 @@ class Viewer:
         self.mouse_px = None  # last mouse position, window coords
         self.recs = []        # (x, dx, y, dy, t)
         self.msg = ""
+        self.step_n = 1       # step size: seconds for Left/Right, frames for , and .
         self.show_help = False
         self.dirty = True
         self.base = None
@@ -240,6 +259,9 @@ class Viewer:
 
     # ---- mouse ----------------------------------------------------------
     def on_mouse(self, ev, x, y, flags, _param=None):
+        x -= self.pad_l                     # window -> video-area coordinates
+        y -= BANNER_H + self.pad_t
+        outside = not (0 <= x < self.dw and 0 <= y < self.dh)
         fx, fy = self.to_frame(x, y)
         self.mouse = (fx, fy)
         self.mouse_px = (x, y)
@@ -251,6 +273,8 @@ class Viewer:
                 d = d - 65536 if d > 32767 else d
             self.zoom_to(self.zoom_i + (1 if d > 0 else -1), x, y)
         elif ev == cv2.EVENT_LBUTTONDOWN:
+            if outside:        # in a bar or in the black padding
+                return
             self.drag = (fx, fy)
             self.rect = (fx, fy, fx, fy)
         elif ev == cv2.EVENT_MOUSEMOVE and self.drag and flags & cv2.EVENT_FLAG_LBUTTON:
@@ -312,7 +336,7 @@ class Viewer:
         return img
 
     @staticmethod
-    def _fit_text(text, max_w, scale=0.55):
+    def _fit_text(text, max_w, scale=TEXT_SCALE):
         font = cv2.FONT_HERSHEY_SIMPLEX
         if cv2.getTextSize(text, font, scale, 1)[0][0] <= max_w:
             return text
@@ -337,22 +361,28 @@ class Viewer:
             cv2.rectangle(img, self.to_screen(x0, y0), self.to_screen(x1, y1), (0, 0, 255), 2)
         name = os.path.basename(self.path)
         folder = os.path.dirname(os.path.abspath(self.path))
-        self._bar(img, 0, 44, [f"[{self.index}/{self.total}] {name}", folder])
         r = self.int_rect()
         rtxt = f"x={r[0]} dx={r[1]} y={r[2]} dy={r[3]}" if r else "no rectangle"
-        status = (f"t={self.t:.3f}s  frame {self.idx}  zoom {ZOOMS[self.zoom_i]}x  |  {rtxt}  |  "
-                  f"recorded: {len(self.recs)}  |  h = help")
-        lines = [self.msg, status] if self.msg else [status]
-        h = 6 + 20 * len(lines)
-        self._bar(img, img.shape[0] - h, img.shape[0], lines)
+        top = [f"[{self.index}/{self.total}] {name}", folder]
+        bottom = [self.msg,
+                  f"t={self.t:.3f}s  frame {self.idx}  zoom {ZOOMS[self.zoom_i]}x  |  step {self.step_n}",
+                  f"{rtxt}  |  recorded: {len(self.recs)}  |  h = help"]
+        canvas = np.full((BANNER_H + self.area_h + STATUS_H, self.win_w, 3), 40, np.uint8)
+        canvas[BANNER_H:BANNER_H + self.area_h, :] = 0                              # black padding
+        y_img = BANNER_H + self.pad_t
+        canvas[y_img:y_img + self.dh, self.pad_l:self.pad_l + self.dw] = img
+        for y0, lines in ((0, top), (BANNER_H + self.area_h, bottom)):
+            for i, line in enumerate(lines):
+                cv2.putText(canvas, self._fit_text(line, self.win_w - 12), (6, y0 + 18 + 20 * i),
+                            cv2.FONT_HERSHEY_SIMPLEX, TEXT_SCALE, (255, 255, 255), 1, cv2.LINE_AA)
         if self.show_help:
             lines = [h for h in HELP_LINES if self.can_blur or not h.startswith("b :")]
-            self._bar(img, 60, 60 + 8 + 20 * len(lines), lines)
-        return img
+            self._bar(canvas, BANNER_H + 4, BANNER_H + 12 + 20 * len(lines), lines)
+        return canvas
 
     # ---- interaction ----------------------------------------------------
     def run(self):
-        """Returns 'next', 'skip' or 'cancel'."""
+        """Returns 'next', 'prev', 'skip', 'blur' or 'cancel'."""
         cv2.namedWindow(WIN, cv2.WINDOW_AUTOSIZE)
         cv2.setMouseCallback(WIN, self.on_mouse)
         while True:
@@ -367,10 +397,10 @@ class Viewer:
                 continue
             self.msg = ""
             if k in KEYS_LEFT:
-                self.step(-int(round(self.fps)))
+                self.step(-self.step_n * int(round(self.fps)))
                 continue
             if k in KEYS_RIGHT:
-                self.step(int(round(self.fps)))
+                self.step(self.step_n * int(round(self.fps)))
                 continue
             ch = chr(k & 0xFF).lower() if 0 < (k & 0xFF) < 256 and k < 256 else ""
             if k in (13, 10, 32):
@@ -383,6 +413,11 @@ class Viewer:
                     self.msg = f"Recorded x={r[0]} dx={r[1]} y={r[2]} dy={r[3]}"
             elif ch == "n":
                 return "next"
+            elif ch == "p":
+                if self.index == 1:
+                    self.msg = "This is the first video"
+                else:
+                    return "prev"
             elif ch == "b" and self.can_blur:
                 r = self.int_rect()
                 if r is not None:
@@ -400,8 +435,11 @@ class Viewer:
                 self.zoom_to(self.zoom_i + 1)
             elif ch == "x":
                 self.zoom_to(self.zoom_i - 1)
-            elif ch == "0":
+            elif ch == "f":
                 self.zoom_to(0)
+            elif ch in "1234567890" and ch:
+                self.step_n = 10 if ch == "0" else int(ch)
+                self.msg = f"Step: {self.step_n} s (arrows) / {self.step_n} frame(s) (, .)"
             elif ch in ("i", "k", "j", "l"):
                 self.pan_by({"j": -0.25, "l": 0.25}.get(ch, 0), {"i": -0.25, "k": 0.25}.get(ch, 0))
             elif ch == "u":
@@ -409,9 +447,9 @@ class Viewer:
                     self.recs.pop()
                     self.msg = "Last rectangle removed"
             elif ch == ",":
-                self.step(-1)
+                self.step(-self.step_n)
             elif ch == ".":
-                self.step(1)
+                self.step(self.step_n)
             elif ch in ("h", "?"):
                 self.show_help = not self.show_help
 
@@ -483,15 +521,50 @@ def main(argv=None):
             sys.exit(f"error: cannot write '{args.output}': {e}")
         print(f"writing to {out_path}", file=sys.stderr)
 
-    written = 0
+    results = {}      # video index -> recorded rectangles (x, dx, y, dy, t) of committed videos
+    bad = set()       # indices of videos that could not be opened (reported once)
+
+    def all_lines():
+        return [format_line(videos[k], *r, mode, fade) for k in sorted(results) for r in results[k]]
+
+    def commit(k, recs):
+        """Remember video k's rectangles (none = forget) and rewrite the output file."""
+        if recs:
+            results[k] = list(recs)
+        else:
+            results.pop(k, None)
+        if out:
+            out.seek(0)
+            out.truncate()
+            out.write("".join(line + "\n" for line in all_lines()))
+            out.flush()
+
+    def open_viewer(k):
+        if k in bad:
+            return None
+        try:
+            return Viewer(videos[k], k + 1, len(videos), args.time, can_blur)
+        except (VideoError, cv2.error) as e:
+            print(f"skipping {rel_display(videos[k])}: {e}", file=sys.stderr)
+            bad.add(k)
+            return None
+
+    def can_open(k):
+        v = open_viewer(k)
+        if v is None:
+            return False
+        v.close()
+        return True
+
     status = 0
     try:
-        for i, path in enumerate(videos, 1):
-            try:
-                viewer = Viewer(path, i, len(videos), args.time, can_blur)
-            except (VideoError, cv2.error) as e:
-                print(f"skipping {rel_display(path)}: {e}", file=sys.stderr)
+        i = 0
+        while i < len(videos):
+            viewer = open_viewer(i)
+            if viewer is None:
+                i += 1
                 continue
+            viewer.recs = list(results.get(i, []))      # rectangles recorded earlier (after 'p')
             try:
                 action = viewer.run()
             finally:
@@ -500,18 +573,21 @@ def main(argv=None):
                 print("cancelled", file=sys.stderr)
                 status = 1
                 break
-            if action in ("next", "blur"):
-                lines = [format_line(path, x, dx, y, dy, t, mode, fade) for x, dx, y, dy, t in viewer.recs]
-                for line in lines:
-                    if out:
-                        out.write(line + "\n")
-                        out.flush()
-                    else:
-                        print(line, flush=True)
-                    written += 1
+            if action == "skip":
+                commit(i, [])
+                i += 1
+            elif action in ("next", "blur"):
+                commit(i, viewer.recs)
                 if action == "blur":
-                    status = hand_off(lines, out, out_path)
+                    status = hand_off(all_lines(), out, out_path)
                     break
+                i += 1
+            elif action == "prev":
+                commit(i, viewer.recs)
+                j = i - 1
+                while j >= 0 and not can_open(j):
+                    j -= 1
+                i = j if j >= 0 else i
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)
         status = 1
@@ -519,6 +595,10 @@ def main(argv=None):
         cv2.destroyAllWindows()
         if out:
             out.close()
+        else:
+            for line in all_lines():
+                print(line, flush=True)
+    written = sum(len(v) for v in results.values())
     print(f"{written} rectangle(s) recorded" + (f" in {out_path}" if out_path else ""), file=sys.stderr)
     return status
 

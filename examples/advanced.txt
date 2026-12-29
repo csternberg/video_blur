@@ -1,0 +1,30 @@
+# advanced.txt -- list-file features in one place (see blur_video.5)
+
+# Lines starting with '#' are comments; blank lines are ignored.
+- A line starting with a single dash is ignored too (handy to switch a line off):
+- clip9.mp4;1;2;3;4;;;;;
+
+# A line starting with two dashes starts an ignored block, up to the next
+# line starting with two dashes:
+--
+clip8.mp4;10;10;10;10;;;;;
+clip8.mp4;20;20;20;20;;;;;
+--
+
+# '#Switches' sets defaults for the M, D, S and E fields of the lines below it,
+# using switch syntax. A field that is not blank on a line always wins.
+# The defaults last until the next '#Switches' line, which replaces them;
+# a bare '#Switches' clears them.
+#Switches -M P60 -D 4 -S 2 -E 20
+
+# Gets P60, 4 px fade, 2-20 s from the defaults:
+clip1.mp4;100;300;50;200;;;;;
+# Own mode and fade win; start and end still come from the defaults:
+clip1.mp4;400;120;80;120;G90;0;;;
+# A line without FILE applies to every video selected with -F/-R/-C
+# (this file's other lines name their files, so it is only used with them):
+# 0;50;0;50;S0;;;;
+
+#Switches -M G80
+# Only G80 now -- the earlier D, S and E defaults are gone:
+holiday/clip2.mov;20;120;40;80;;;;;12.500

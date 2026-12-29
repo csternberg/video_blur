@@ -1,13 +1,21 @@
-# Example -I parameter file for blur_video.py
-# Format: [FILE;]X;DX;Y;DY;M;D;S;E[;T]   (FILE and T optional; see the man page)
-#   X,Y     upper-left corner of the region
-#   DX,DY   width/height (blank = extend to frame edge)
-#   M       mode letter + strength 0-100, no separator (e.g. G70, P45, S0)
-#   D       fade width in pixels (blank or 0 = no feather)
+# passes.txt -- parameter file WITHOUT file names: every line applies to every
+# video selected with -F / -R / -C.
+#
+#   python blur_video.py -C -I examples/passes.txt
+#   python blur_video.py -C -I examples/passes.txt -T      (5 s sample clips)
+#
+# Line format:  [FILE;]X;DX;Y;DY;M;D;S;E[;T]   (FILE and T are optional)
+#   X,Y     upper-left corner of the region (pixels, required)
+#   DX,DY   width/height (blank = extend to the frame edge)
+#   M       mode letter + strength 0-100, no separator: G70 P45 B60 M20 S0
+#           (blank = G50). G gaussian, P pixelate, B box, M median, S solid fill
+#   D       fade width in pixels (blank or 0 = hard edge)
 #   S,E     start/end time in seconds (blank = 0 / end of video)
-#
-# Pass 1: heavy pixelation, top-left area, feathered 5px, from 5s onward
+#   T       frame time marked in framerect; with -T it is where the sample starts
+# See blur_video.5 for the full list-file format.
+
+# Pass 1: heavy pixelation, top-left area, 5 px feather, from 5 s onward
 20;80;20;60;P80;5;5;
-#
-# Pass 2: light Gaussian blur, another region, feathered 10px, whole clip
+
+# Pass 2: light Gaussian blur, another region, 10 px feather, whole clip
 150;100;100;90;G40;10;;

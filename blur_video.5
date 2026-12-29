@@ -1,0 +1,187 @@
+.TH BLUR_VIDEO 5 "2026-12-29" "blur_video.py 1.2.0" "File Formats"
+.SH NAME
+blur_video \- format of the list (parameter) file read by blur_video.py \-I and written by framerect.py
+.SH SYNOPSIS
+.B blur_video.py \-I
+.I listfile
+.RB [ \-T ]
+.br
+.B framerect.py
+.RB [ \-o
+.IR listfile ]
+.SH DESCRIPTION
+A list file describes one or more blurred rectangles ("passes"), optionally for
+specific video files. It is a UTF-8 text file with one entry per line. It is
+read by
+.BR blur_video.py (1)
+with the
+.B \-I
+switch and written by
+.BR framerect.py (1)
+with
+.BR \-o .
+.PP
+The file is fully parsed and validated
+.B before
+any video is opened or any output is written. A malformed line aborts the run
+with the line number and the problem.
+.SH PASS LINES
+Each pass line has semicolon-separated fields:
+.PP
+.RS
+.B [FILE;]X;DX;Y;DY;M;D;S;E[;T]
+.RE
+.PP
+Leading and trailing blanks around each field are ignored. Fields marked
+optional or "may be blank" can be left empty, but the semicolons stay in place.
+.TP
+.B FILE
+Optional. Path of the video this pass applies to, relative to the folder
+blur_video.py is started in, or absolute. It is present when the first field is
+not a whole number. A file name consisting only of digits must therefore be
+written as e.g.
+.BR ./123 .
+File names must not contain a semicolon. Without
+.B FILE
+the pass applies to every video selected with
+.BR \-F ", " \-R " or " \-C .
+When every line has a
+.BR FILE ,
+.BR \-F ", " \-R " and " \-C
+can be omitted: the videos are taken from the list.
+.TP
+.B X, Y
+Upper-left corner of the rectangle in pixels of the original video frame.
+Required, whole numbers, not negative.
+.TP
+.B DX, DY
+Width and height of the rectangle in pixels. May be blank, meaning "extend to the
+frame edge". Values beyond the frame are clamped.
+.TP
+.B M
+Blur mode letter immediately followed by the strength 0\-100, with no separator:
+.BR G70 ", " P45 ", " B60 ", " M20 ", " S0 .
+.B G
+Gaussian blur,
+.B P
+pixelate,
+.B B
+box blur,
+.B M
+median,
+.B S
+solid fill (strength = brightness, 0 black, 100 white). May be blank: the
+default is
+.BR G50 ,
+or the value from the active
+.B #Switches
+line.
+.TP
+.B D
+Fade width in pixels: the rectangle is grown by this amount on every side and the
+effect ramps down to nothing at the outer edge (soft edge). Blank or
+.B 0
+means a hard edge.
+.TP
+.B S, E
+Start and end time in seconds during which the pass is applied. Blank means from
+the start / to the end of the video.
+.B E
+must be greater than
+.BR S .
+.TP
+.B T
+Optional. Time in seconds of the video frame on which the rectangle was marked
+(written by
+.BR framerect.py ).
+It does not change the blurring. With
+.BR "blur_video.py \-I listfile \-T"
+it is the start of the 5 second sample clip made for that line (otherwise
+.BR S ,
+otherwise 0).
+.SH OTHER LINES
+.IP \(bu 2
+Blank lines, and lines whose first non-blank character is
+.BR # ,
+are comments.
+.IP \(bu 2
+A line starting with
+.B \-
+(one dash) is ignored. This makes it easy to switch a line off.
+.IP \(bu 2
+A line starting with
+.B \-\-
+(two dashes) starts an ignored block. It and everything up to and including the
+next line starting with
+.B \-\-
+are ignored. A block that is never closed ignores the rest of the file; a
+warning is printed.
+.IP \(bu 2
+A line starting with
+.B #Switches
+(case-insensitive) supplies defaults for the following lines, using switch
+syntax:
+.RS
+.PP
+.B #Switches \-M G70 \-D 6 \-S 5 \-E 10
+.PP
+Allowed switches are
+.BR \-M " (mode and strength, " G70 " or " "G 70" ),
+.BR \-D " (fade), " \-S " (start) and " \-E " (end),"
+in any case. A default is used for each following line whose own
+.BR M ", " D ", " S " or " E
+field is blank; a non-blank field, including an explicit
+.BR 0 ,
+always wins. The defaults stay in effect until the next
+.B #Switches
+line, which replaces them completely; a bare
+.B #Switches
+clears them. Command-line switches of
+.B blur_video.py
+other than
+.B \-I
+are ignored when a list file is used.
+.RE
+.SH SELECTION AND ORDER
+For each video, the passes that apply are the lines naming that video plus the
+lines without
+.BR FILE ,
+in file order, wherever they stand in the list. They are chained into
+.B one
+encode, giving one output file per video. Where rectangles overlap, later lines
+are drawn on top of earlier ones. A selected video that no line applies to is
+skipped with a message.
+.SH EXAMPLES
+A list as written by framerect.py (T is the frame time):
+.PP
+.RS
+.nf
+.ft CR
+clip1.mp4;100;300;50;200;;;;;0.000
+holiday/clip2.mov;20;120;40;80;G70;6;;;12.500
+.ft
+.fi
+.RE
+.PP
+Defaults, comments and an ignored block:
+.PP
+.RS
+.nf
+.ft CR
+# blur everything below in pixelate 60, 4 px fade
+#Switches \-M P60 \-D 4
+clip1.mp4;100;300;50;200;;;;;
+clip1.mp4;400;120;80;120;G90;0;;;
+\-\-
+clip2.mp4;1;2;3;4;;;;;
+\-\-
+.ft
+.fi
+.RE
+.PP
+More in the
+.I examples
+folder of the repository.
+.SH SEE ALSO
+.BR blur_video.py (1),
+.BR framerect.py (1)

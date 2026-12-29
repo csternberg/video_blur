@@ -1,0 +1,11 @@
+# framerect_output.txt -- what framerect.py writes (python framerect.py -r -o rects.txt):
+# one line per rectangle, with the video name first and the frame time T last.
+# The file names the videos, so no -F/-R/-C is needed:
+#
+#   python blur_video.py -I examples/framerect_output.txt
+#   python blur_video.py -I examples/framerect_output.txt -T   (5 s samples starting at each T)
+#
+# FILE;X;DX;Y;DY;M;D;S;E;T
+clip1.mp4;100;300;50;200;;;;;0.000
+holiday/clip2.mov;20;120;40;80;G70;6;;;12.500
+holiday/clip2.mov;400;90;300;60;P40;;;;12.500

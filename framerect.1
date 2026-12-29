@@ -1,0 +1,227 @@
+.TH FRAMERECT.PY 1 "2026-12-29" "framerect.py 1.2.0" "User Commands"
+.SH NAME
+framerect.py \- mark rectangles on video frames with the mouse and write them as a blur_video list file
+.SH SYNOPSIS
+.B framerect.py
+.RI [ VIDEO ]
+.RB [ \-c " | " \-r ]
+.RB [ \-t
+.IR S ]
+.RB [ \-o
+.IR FILE
+.RB [ \-w ]]
+.RB [ \-m
+.IR Gnn ]
+.RB [ \-d
+.IR PX ]
+.br
+.B framerect.py
+.RB \-h
+.br
+.B framerect.py
+.RB \-v
+.SH DESCRIPTION
+.B framerect.py
+is the companion of
+.BR blur_video.py (1).
+It shows a frame of a video (or of every video in the current folder, or below
+it, one at a time) and lets you mark rectangles on it with the mouse. For each
+rectangle it writes one line in the list-file format described in
+.BR blur_video (5),
+so that
+.B blur_video.py \-I
+can blur exactly those rectangles.
+.PP
+Coordinates are always in pixels of the original video frame, whatever the
+window scaling or zoom. Requires Python 3 and
+.BR opencv-python .
+.SH FILE SELECTION
+One of the following is required.
+.TP
+.I VIDEO
+A single video file.
+.TP
+.BR \-c ", " \-\-current
+Process all video files in the current folder, one at a time, sorted by name.
+.TP
+.BR \-r ", " \-\-recursive
+Process all video files in the current folder and all sub folders. With both
+.B \-c
+and
+.BR \-r ,
+.B \-r
+wins.
+.PP
+Recognised extensions, in any case:
+.BR .mp4 ", " .mov ", " .mkv ", " .avi ", " .m4v ", " .wmv " and " .webm .
+Files that cannot be opened or read, or that are shorter than
+.BR \-t ,
+are skipped with a message on standard error.
+.SH OPTIONS
+.TP
+.BR \-t ", " \-\-time " \fIS\fR"
+Time in seconds of the frame shown first (default 0).
+.TP
+.BR \-o ", " \-\-output " \fIFILE\fR"
+Write the lines to
+.I FILE
+instead of printing them. If
+.I FILE
+exists, a new name is used:
+.IR FILE_01 ,
+.IR FILE_02 ,
+\&... (the number goes before the extension). The file is rewritten and flushed each
+time you leave a video with
+.BR n " or " p ,
+so earlier videos survive a cancel. It is closed on completion or cancel.
+.TP
+.BR \-w ", " \-\-overwrite
+Overwrite
+.I FILE
+if it exists.
+.TP
+.BR \-m ", " \-\-mode " \fIGnn\fR"
+Mode letter
+.RB ( G ", " P ", " B ", " M " or " S )
+and strength 0\-100, written to the
+.B M
+column of every line, e.g.
+.BR G70 .
+Default: blank (blur_video uses
+.BR G50 ).
+.TP
+.BR \-d ", " \-\-fade " \fIPX\fR"
+Fade width in pixels, written to the
+.B D
+column. Default: blank.
+.TP
+.BR \-h ", " \-\-help
+Show help and exit.
+.TP
+.BR \-v ", " \-\-version
+Show the version and exit.
+.PP
+All switches are case-insensitive (\fB\-C\fR = \fB\-c\fR, \fB\-\-OverWrite\fR =
+\fB\-\-overwrite\fR).
+.SH OUTPUT FORMAT
+One line per recorded rectangle:
+.PP
+.RS
+.B (path/)video;x;dx;y;dy;M;D;;;t
+.RE
+.PP
+.I path/
+is relative to the current folder, with
+.B /
+as separator.
+.BR x ", " y
+is the upper-left corner,
+.B dx
+the width and
+.B dy
+the height. The
+.BR M " and " D
+columns come from
+.BR \-m " and " \-d
+(blank by default); start and end are left blank.
+.B t
+is the time in seconds, three decimals, of the frame that was on screen when the
+rectangle was recorded. See
+.BR blur_video (5).
+.PP
+Without
+.B \-o
+the lines are printed to standard output when framerect finishes (or is cancelled).
+.SH IN THE WINDOW
+A bar above the video shows the position in the batch
+.RB ( [i/N] ),
+the video name and its folder. A bar below the video shows the time and frame number, the
+zoom, the current rectangle, the step size and the number of rectangles recorded
+for the video. Both bars lie outside the picture; narrow videos are padded with
+black so the text fits. Recorded rectangles are green; the one being marked is red.
+.SS Mouse
+.TP
+.B left-drag
+Mark a rectangle.
+.TP
+.B right-drag, middle-drag
+Pan the field of view when zoomed.
+.TP
+.B wheel
+Zoom in and out at the mouse position.
+.SS Keys (case-insensitive)
+.TP
+.BR Enter ", " Space
+Record the rectangle. Several can be recorded per video; each is written with
+the time of the displayed frame.
+.TP
+.B u
+Undo the last recorded rectangle of this video.
+.TP
+.B n
+Next video: writes this video's rectangles. On the last video, finish.
+.TP
+.B p
+Previous video (not on the first). This video's rectangles are kept, like with
+.BR n ;
+the previous video comes back with the rectangles recorded earlier, which can be
+undone or added to. Videos that could not be opened are passed over.
+.TP
+.B s
+Skip the video: nothing is written for it.
+.TP
+.B b
+Single video only: write the rectangles and run
+.B blur_video.py \-I
+on them (needs
+.B blur_video.py
+in the same folder as
+.BR framerect.py ).
+A rectangle drawn but not yet recorded is included. Without
+.B \-o
+a temporary list file is used and deleted afterwards.
+.TP
+.B z, x, f
+Zoom in (2x, 4x, 8x), zoom out, back to fit. Zooming keeps the point under the
+mouse in place.
+.TP
+.B i, k, j, l
+Pan up, down, left, right by a quarter of the visible area (when zoomed).
+.TP
+.BR Left ", " Right
+Go back / forward by N seconds.
+.TP
+.BR , " and " .
+Go back / forward by N frames.
+.TP
+.BR 1 " ... " 9 ", " 0
+Set the step N used by the keys above: 1\-9, and
+.B 0
+means 10. So
+.B 3
+makes the arrows move 3 seconds and
+.B ,
+and
+.B .
+3 frames. The default is 1. The step is shown as "step N" in the bottom bar.
+.TP
+.BR Esc ", " c
+Cancel and stop. The rectangles of the current, unfinished video are discarded;
+earlier videos are already written. Closing the window does the same.
+.TP
+.BR h ", " ?
+Show or hide the key help.
+.SH NOTES
+Seeking is by frame number (time = frame / fps); for some codecs the frame can
+be a few frames off. The time written is that of the frame actually displayed.
+.SH EXAMPLES
+.nf
+.ft CR
+framerect.py movie.mp4 \-t 12.5
+framerect.py \-r \-o rects.txt \-m G70 \-d 6
+blur_video.py \-I rects.txt
+.ft
+.fi
+.SH SEE ALSO
+.BR blur_video.py (1),
+.BR blur_video (5)

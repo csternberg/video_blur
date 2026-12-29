@@ -1,4 +1,4 @@
-.TH BLUR_VIDEO.PY 1 "2026-09-25" "blur_video.py 1.1.0" "User Commands"
+.TH BLUR_VIDEO.PY 1 "2026-09-25" "blur_video.py 1.2.0" "User Commands"
 .SH NAME
 blur_video.py \- obscure a rectangular region (or the whole frame) of one or more videos
 .SH SYNOPSIS
@@ -40,9 +40,17 @@ blur_video.py \- obscure a rectangular region (or the whole frame) of one or mor
 .B blur_video.py
 applies a privacy/censoring effect (Gaussian blur, pixelation, box blur,
 median filter, or a solid color fill) to a rectangular region of one or
-more MP4 video files, or to the entire frame, using
+more video files, or to the entire frame, using
 .BR ffmpeg (1)
-as the underlying engine.
+as the underlying engine. All switches are case-insensitive
+.RB ( \-i " = " \-I ,
+.BR \-dx " = " \-DX ,
+\&...). The companion tool
+.BR framerect.py (1)
+marks the rectangles with the mouse and writes the list file for
+.BR \-I ;
+the list-file format is described in
+.BR blur_video (5).
 The effect can be restricted to a time window, feathered with a soft
 fade at the edges, applied as several independent, chained passes read
 from a parameter file, and previewed on a short test clip before
@@ -281,9 +289,11 @@ strength, not the timing.
 one original clip is produced per parameter-file line
 .RI ( name _test-orig_ NN .mp4),
 each starting at
-.B that line's own S
-value (so the preview shows the actual moment in the video where that
-pass is meant to apply), together with a matching blurred clip for that
+.B that line's own T
+value (the frame time marked in framerect.py), else at its
+.B S
+value, else at the beginning of the video, so the preview shows the
+moment the rectangle was marked for / is meant to apply; together with a matching blurred clip for that
 pass alone
 .RI ( name _test_blurred_ NN .mp4).
 Passes are previewed independently, not chained together, so each can
@@ -378,7 +388,13 @@ Start and end time in seconds for this pass. May be left blank, meaning
 Optional. Time in seconds of the video frame the rectangle was marked on
 (written by
 .BR framerect.py ).
-Accepted and ignored. May be left blank.
+It does not change the blurring. In test mode
+.RB ( \-T )
+it is where the 5 second sample clip for that line starts (otherwise
+.BR S ,
+otherwise 0). May be left blank.
+The format is specified in full in
+.BR blur_video (5).
 .SS Comments, ignored lines and default switches
 .IP \(bu 2
 Blank lines and lines starting with
@@ -470,7 +486,7 @@ is present, even if they would otherwise be invalid or incomplete.
 .TP
 .B \-V
 Print the program name and version number (e.g.
-.BR "blur_video.py 1.1.0" )
+.BR "blur_video.py 1.2.0" )
 and exit immediately. Like
 .BR \-H ,
 all other switches are ignored when
@@ -650,7 +666,9 @@ overlapping regions across different lines are blended in file order
 (later lines drawn on top of earlier ones), not merged or averaged.
 .SH SEE ALSO
 .BR ffmpeg (1),
-.BR framerect.py
-(companion tool: mark rectangles with the mouse and write a parameter file)
+.BR framerect.py (1)
+(companion tool: mark rectangles with the mouse and write a parameter file),
+.BR blur_video (5)
+(format of the parameter file)
 .SH AUTHOR
 Not applicable \(em generated for local use.

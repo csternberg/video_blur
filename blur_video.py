@@ -44,8 +44,9 @@ SWITCHES
   -T            Test mode: extract a 5s clip. Without -I: one original clip +
                 one blurred clip, starting at -S (or 0). With -I: one
                 original clip + one blurred clip PER LINE in the parameter
-                file, each starting at THAT LINE's own S value (so each pass
-                previews the moment it actually applies to in the real video).
+                file, each starting at THAT LINE's own T value (the frame
+                time marked in framerect), else its S value, else 0 -- so
+                each pass previews the moment it was marked for / applies to.
   -M mode gg    Blur effect and strength (gg is 0-100). mode is one of:
                   G  Gaussian blur    gg -> blur radius (100 = fully flattened)
                   P  Pixelate/mosaic  gg -> block coarseness (100 = huge blocks)
@@ -71,6 +72,7 @@ SWITCHES
   -N            Dry run: show what would happen, without opening/probing any
                 video or writing any files
   -H            Show help and exit (all other switches are ignored)
+(All switches are case-insensitive: -i = -I, -dx = -DX, -t = -T, ...)
   -V            Show version and exit (all other switches are ignored)
 
 Exactly one of -F / -R / -C is required, unless -I is given with a list whose
@@ -123,7 +125,7 @@ import subprocess
 import sys
 from collections import deque
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".m4v", ".wmv", ".webm")
 # Output is always H.264 video (libx264); containers that cannot hold it get
@@ -645,7 +647,8 @@ def resolve_passes(args, blur_passes_from_file, width, height, duration):
             start, end = resolve_time_window_values(p["start"], p["end"], duration)
             params = effect_params(p["mode"], p["strength"], region[2], region[3])
             resolved.append({"region": region, "mode": p["mode"], "effect_params": params,
-                              "start": start, "end": end, "fade": p["fade"]})
+                              "start": start, "end": end, "fade": p["fade"],
+                              "t": p.get("t")})
         return resolved
 
     region = resolve_region(args, width, height)
@@ -943,7 +946,14 @@ def process_test_clip(path, args, ffmpeg_exe, duration, passes, width, height, p
         # Each pair starts at that line's own S (start) time, since that's
         # when the pass is meant to take effect in the real video.
         for i, p in enumerate(passes, 1):
-            test_start = p["start"] if p["start"] is not None else 0.0
+            # The clip starts at the line's T (the frame time marked in
+            # framerect), else at its S, else at 0.
+            if p.get("t") is not None:
+                test_start = p["t"]
+            elif p["start"] is not None:
+                test_start = p["start"]
+            else:
+                test_start = 0.0
             test_start = max(0.0, min(test_start, max(0.0, duration - clip_len)))
 
             orig_path = make_output_path(path, args.output_dir, suffix=f"_test-orig_{i:02d}", create_dir=True)
@@ -994,6 +1004,22 @@ def process_test_clip(path, args, ffmpeg_exe, duration, passes, width, height, p
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
+def normalize_argv(argv):
+    """Make switches case-insensitive: single-dash switches are upper-cased
+    (-i -> -I, -dx -> -DX), double-dash ones lower-cased (--HELP -> --help).
+    Values (which do not start with '-') and negative numbers are untouched."""
+    out = []
+    for a in argv:
+        if a.startswith("--") and len(a) > 2:
+            name, eq, val = a.partition("=")
+            out.append(name.lower() + eq + val)
+        elif a.startswith("-") and len(a) > 1 and not a[1].isdigit() and a[1] != "-":
+            out.append(a.upper())
+        else:
+            out.append(a)
+    return out
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Obscure a region (or the whole frame) of one or more MP4 videos.",
@@ -1057,7 +1083,7 @@ def parse_args():
                          help="Dry run: show what would happen, without opening/probing any "
                               "video or writing any files")
 
-    args = parser.parse_args()
+    args = parser.parse_args(normalize_argv(sys.argv[1:]))
 
     if args.mode_value is not None:
         mode_char = args.mode_value[0].upper()
